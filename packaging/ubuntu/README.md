@@ -27,8 +27,6 @@ The first run builds Trilinos, which takes most of the time. Later runs take it
 from the cache until `versions.env`, `build-trilinos.sh` or
 `cmake/trilinos/trilinos-base.cmake` changes.
 
-GitHub disables workflows in forks: enable them once on the **Actions** tab.
-
 ## Build locally
 
 On Ubuntu 24.04, from the top of the repository:
