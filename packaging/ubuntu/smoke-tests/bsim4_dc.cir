@@ -1,0 +1,11 @@
+* BSIM4 inverter with a high input: the output must be pulled to ground
+VDD vdd 0 1.2
+VIN in 0 0
+M1 out in 0 0 NM L=0.13u W=1u
+M2 out in vdd vdd PM L=0.13u W=2u
+.MODEL NM NMOS LEVEL=14 VTH0=0.35
+.MODEL PM PMOS LEVEL=14 VTH0=-0.35
+.DC VIN 0 1.2 0.1
+.MEASURE DC RESULT MIN V(out)
+.PRINT DC V(in) V(out)
+.END

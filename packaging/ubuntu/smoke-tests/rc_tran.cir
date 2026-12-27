@@ -1,0 +1,9 @@
+* RC charging curve: V(out) at t = RC must be 1 - 1/e
+V1 in 0 PULSE(0 1 0 1n 1n 1 2)
+R1 in out 1k
+C1 out 0 1u
+.TRAN 1u 2m
+.OPTIONS TIMEINT RELTOL=1e-6 ABSTOL=1e-9
+.MEASURE TRAN RESULT FIND V(out) AT=1m
+.PRINT TRAN V(out)
+.END

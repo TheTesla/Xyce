@@ -1,0 +1,8 @@
+* RC low pass: magnitude at the corner frequency must be 1/sqrt(2)
+V1 in 0 AC 1
+R1 in out 1k
+C1 out 0 1u
+.AC LIN 1 159.15494309 159.15494309
+.MEASURE AC RESULT MAX VM(out)
+.PRINT AC VM(out)
+.END

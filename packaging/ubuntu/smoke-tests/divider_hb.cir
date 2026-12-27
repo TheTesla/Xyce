@@ -1,0 +1,8 @@
+* Harmonic balance (needs FFTW) of a linear divider: amplitude must halve
+V1 in 0 SIN(0 1 1meg)
+R1 in out 1k
+R2 out 0 1k
+.HB 1meg
+.OPTIONS HBINT NUMFREQ=5
+.PRINT HB_TD V(out)
+.END
