@@ -1,0 +1,152 @@
+name: Ubuntu 24.04 package
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    name: Build .deb
+    # Do not run twice for pull requests from branches of this repository.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/build/ccache
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: packaging/ubuntu/install-build-deps.sh
+
+      - name: Restore Trilinos
+        id: trilinos
+        uses: actions/cache/restore@v6
+        with:
+          path: build/trilinos-install
+          key: trilinos-ubuntu24.04-${{ runner.arch }}-${{ hashFiles('packaging/ubuntu/versions.env', 'packaging/ubuntu/build-trilinos.sh', 'cmake/trilinos/trilinos-base.cmake') }}
+
+      - name: Build Trilinos
+        if: steps.trilinos.outputs.cache-hit != 'true'
+        run: packaging/ubuntu/build-trilinos.sh
+
+      # Saved right away, so that a failing Xyce build does not discard it.
+      - name: Save Trilinos
+        if: steps.trilinos.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/trilinos-install
+          key: ${{ steps.trilinos.outputs.cache-primary-key }}
+
+      - name: Restore compiler cache
+        uses: actions/cache@v6
+        with:
+          path: build/ccache
+          key: ccache-ubuntu24.04-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: ccache-ubuntu24.04-${{ runner.arch }}-
+
+      - name: Build package
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then export PACKAGE_VERSION="${REF_NAME#v}"; fi
+          packaging/ubuntu/build-deb.sh build/deb
+          ccache --show-stats
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xyce-ubuntu24.04-deb
+          path: build/deb/*.deb
+          if-no-files-found: error
+
+  test:
+    name: Install and test on a clean Ubuntu 24.04
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: xyce-ubuntu24.04-deb
+          path: deb
+
+      # Nothing but the package is installed: apt has to resolve the rest.
+      - name: Install package
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ./deb/*.deb
+
+      - name: Run smoke tests
+        run: packaging/ubuntu/smoke-test.sh
+
+      - name: Remove package
+        run: apt-get remove -y xyce
+
+  release:
+    name: Publish release
+    needs: test
+    if: github.event_name != 'pull_request' && (github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: xyce-ubuntu24.04-deb
+          path: deb
+
+      # A fixed file name gives a download link that never changes.
+      - name: Prepare files
+        run: |
+          mkdir release
+          cp deb/*.deb release/xyce_ubuntu24.04_amd64.deb
+          cd release
+          sha256sum xyce_ubuntu24.04_amd64.deb > SHA256SUMS
+          version="$(dpkg-deb --field xyce_ubuntu24.04_amd64.deb Version)"
+          cat > ../notes.md <<NOTES
+          Xyce \`$version\` for Ubuntu 24.04 (amd64), built from $GITHUB_SHA.
+
+              sudo apt install ./xyce_ubuntu24.04_amd64.deb
+          NOTES
+
+      - name: Publish tagged version
+        if: github.ref_type == 'tag'
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Xyce $GITHUB_REF_NAME" --notes-file notes.md
+          gh release upload "$GITHUB_REF_NAME" release/* --clobber
+
+      - name: Update rolling release
+        if: github.ref_type == 'branch'
+        run: |
+          tag=ubuntu-24.04-latest
+          git tag -f "$tag" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$tag"
+          title="Latest build for Ubuntu 24.04"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --prerelease --title "$title" --notes-file notes.md
+          else
+            gh release create "$tag" --verify-tag --prerelease --title "$title" --notes-file notes.md
+          fi
+          gh release upload "$tag" release/* --clobber
